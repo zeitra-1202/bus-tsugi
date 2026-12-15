@@ -20,7 +20,48 @@
     const [dep, arr, co, label, dest] = s.split("|");
     return { dep, arr, co, label, dest, depMin: toMin(dep) };
   };
-  const busesFor = (routeId, d) => D.timetable[routeId][kindOf(d)].map(parse);
+  // 2026年度の東海バス沼津地区のみ。日本の祝日・他社便とは別に扱う。
+  // 外原線: https://www.tokaibus.jp/images/6906.pdf#page=2
+  // 西浦線: https://www.tokaibus.jp/rosen/winterdia_2026.html
+  const inRange = (day, start, end) => start <= day && day <= end;
+  const isTokaiNewYear = (day) => inRange(day, "2026-12-30", "2027-01-03");
+  const isNishiuraBreak = (day) => inRange(day, "2026-12-25", "2027-01-05");
+  const isYaeRoute = (id) => id === "numazu_yae" || id === "yae_numazu";
+  const isFutasegawaRoute = (id) => id === "futasegawa_otemachi" || id === "otemachi_futasegawa";
+
+  function busesFor(id, d) {
+    const day = ymd(d);
+    const table = D.timetable[id];
+    const normal = table[kindOf(d)].map(parse);
+    const buses = isYaeRoute(id) && isTokaiNewYear(day)
+      ? normal.filter((b) => b.co !== "T" || b.label !== "N35")
+        .concat(table.holiday.map(parse).filter((b) => b.co === "T" && b.label === "N35"))
+        .sort((a, b) => a.depMin - b.depMin)
+      : normal;
+    return buses.filter((b) => !(
+      isNishiuraBreak(day) && isFutasegawaRoute(id) && b.co === "T" && b.label === "N21"
+    ));
+  }
+
+  function diagramLabel(id, date) {
+    const day = ymd(date);
+    if (isYaeRoute(id) && isTokaiNewYear(day)) return "東海バス 年末年始ダイヤ";
+    return kindLabel(kindOf(date));
+  }
+
+  function renderFoot(date) {
+    const day = ymd(date);
+    const normal = `時刻表は ${D.fetched} に NAVITIME から取得。臨時の遅れ・運休は反映されない。`;
+    const special = isTokaiNewYear(day);
+    const school = isFutasegawaRoute(routeId) && isNishiuraBreak(day);
+    const foot = document.getElementById("foot");
+    foot.innerHTML = normal + (special
+      ? '<br><a href="https://www.tokaibus.jp/rosen/2026_nenmatsu_nenshi.html">東海バスの年末年始の公式案内</a>' +
+        (isYaeRoute(routeId) ? '（N35に反映済み）' : '。この区間の年末年始ダイヤは乗車前に各社の公式案内を確認してください。')
+      : '') + (school
+      ? '<br><a href="https://www.tokaibus.jp/rosen/winterdia_2026.html">西浦線の冬休み運休</a>（N21に反映済み）'
+      : '');
+  }
 
   let routeId = (() => {
     try { const v = localStorage.getItem(KEY); if (v && D.timetable[v]) return v; } catch (e) {}
@@ -80,9 +121,8 @@
 
   function render() {
     const t = now();
-    const k = kindOf(t);
     document.getElementById("today").textContent =
-      `${t.getMonth() + 1}/${t.getDate()}(${WD[t.getDay()]}) ${kindLabel(k)}`;
+      `${t.getMonth() + 1}/${t.getDate()}(${WD[t.getDay()]}) ${diagramLabel(routeId, t)}`;
 
     const { list, todayLeft } = upcoming(t);
     const main = document.getElementById("main");
@@ -107,6 +147,7 @@
     }
     main.innerHTML = html;
     renderAll(t);
+    renderFoot(t);
   }
 
   function renderAll(t) {
@@ -128,11 +169,8 @@
       }).join("") + `</div>`;
     }
     document.getElementById("all").innerHTML = html;
-    document.querySelector("#alltable summary").textContent = `今日の時刻表をぜんぶ見る（${kindLabel(kindOf(t))}）`;
+    document.querySelector("#alltable summary").textContent = `今日の時刻表をぜんぶ見る（${diagramLabel(routeId, t)}）`;
   }
-
-  document.getElementById("foot").textContent =
-    `時刻表は ${D.fetched} に NAVITIME から取得。遅れ・運休は反映されない。`;
 
   renderRoutes();
   render();
